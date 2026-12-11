@@ -1,0 +1,551 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>WC3 редактор карт и стран — v16</title>
+<style>
+:root{--bg:#14161a;--panel:#1d2026;--line:#2c313a;--txt:#e8eaf0;--dim:#9aa2b1;--acc:#5aa2ff;--ok:#57c26b;--warn:#e0a63c;--bad:#e06565}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.45 system-ui,Segoe UI,Arial,sans-serif}
+#topbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 14px;background:var(--panel);border-bottom:1px solid var(--line)}
+#topbar .spacer{flex:1}
+button{background:#2a2f38;color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:6px 12px;cursor:pointer;font:inherit}
+button:hover{border-color:var(--acc)}
+button:disabled{opacity:.4;cursor:default}
+button.primary{background:var(--acc);color:#0b1220;border-color:var(--acc);font-weight:600}
+input,select{background:#232830;color:var(--txt);border:1px solid var(--line);border-radius:5px;padding:4px 7px;font:inherit}
+input[type=number]{width:88px}
+nav{display:flex;gap:4px;padding:8px 14px 0;background:var(--panel);border-bottom:1px solid var(--line)}
+nav button{border-radius:6px 6px 0 0;border-bottom:none}
+nav button.on{background:var(--bg);color:var(--acc)}
+section{padding:12px 14px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:6px 0}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:8px 0}
+.muted{color:var(--dim)}
+#map{display:block;image-rendering:pixelated;border:1px solid var(--line);border-radius:6px;max-width:100%;cursor:crosshair;background:#0c0e12}
+table{border-collapse:collapse;width:100%}
+th,td{border:1px solid var(--line);padding:4px 8px;text-align:left;font-variant-numeric:tabular-nums}
+th{background:#22262e}
+#hexpre{font:12px/1.5 Consolas,monospace;white-space:pre;overflow:auto;background:#0c0e12;border:1px solid var(--line);border-radius:6px;padding:10px;max-height:60vh}
+.hb{color:var(--bad);font-weight:700}
+#log{max-height:50vh;overflow:auto}
+#log li{padding:2px 0;border-bottom:1px dashed var(--line);font-family:Consolas,monospace;font-size:12px}
+#toast{position:fixed;right:16px;bottom:16px;background:var(--panel);border:1px solid var(--acc);border-radius:8px;padding:10px 14px;display:none;z-index:50;box-shadow:0 4px 16px rgba(0,0,0,.5)}
+#toast button{margin-left:6px}
+.kw{display:inline-block;width:14px;height:14px;border:1px solid #000;vertical-align:-2px;margin-right:5px;border-radius:3px}
+.small{font-size:12px}
+</style>
+</head>
+<body>
+<div id="topbar">
+  <label class="primary button-like" style="background:var(--acc);color:#0b1220;border-radius:6px;padding:6px 12px;cursor:pointer;font-weight:600">📂 Загрузить файл<input type="file" id="fin" accept=".txt,.bin,.dat" hidden></label>
+  <span id="finfo" class="muted">файл не загружен</span>
+  <span class="spacer"></span>
+  <button id="bsave" disabled>⬇ Скачать файл</button>
+  <button id="bpng" disabled>⬇ Карта PNG</button>
+  <button id="bundo" disabled>↶ Ctrl+Z</button>
+  <button id="breset" disabled>Вернуть оригинал</button>
+  <span id="cnt" class="muted">правок: 0</span>
+</div>
+<nav>
+  <button data-tab="map" class="on">Карта</button>
+  <button data-tab="frac">Фракции</button>
+  <button data-tab="hex">Hex-дамп</button>
+  <button data-tab="log">Изменения</button>
+</nav>
+
+<section id="tab-map">
+  <div class="row">
+    <label>Инструмент:
+      <select id="tool">
+        <option value="select" selected>Выбор страны</option>
+        <option value="brush">Кисть</option>
+        <option value="fill">Заливка</option>
+        <option value="pick">Пипетка</option>
+      </select>
+    </label>
+    <label>Кисть: <select id="bsz"><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
+    <span>Текущий код: <span class="kw" id="swatch"></span><input type="number" id="curcode" min="0" max="255" value="1" style="width:64px"></span>
+    <span class="muted" id="hoverinfo">ПКМ — пипетка в любом режиме</span>
+  </div>
+  <div class="panel small">
+    <b>Параметры карты</b> (как в v14):
+    смещение <input type="number" id="coff"> · ширина <input type="number" id="cw"> · высота <input type="number" id="ch">
+    · база таблицы <input type="number" id="ctb" value="112"> · размер записи <input type="number" id="crs" value="116"> · байт фракции <input type="number" id="cfo" value="28">
+    <button id="brecalc">Пересчитать карту</button>
+    <div id="cands" class="row" style="margin-top:6px"></div>
+  </div>
+  <canvas id="map"></canvas>
+  <div class="panel" id="selpanel" hidden>
+    <b id="seltitle">Страна</b> <span class="muted" id="selsub"></span>
+    <div class="row">
+      <span>Тайлов: <b id="seltiles">0</b></span>
+      <span>Текущая фракция: <b id="selfrac">—</b></span>
+      <label>Присоединить к фракции:
+        <select id="selfsel"></select>
+      </label>
+      <button class="primary" id="selfapply">Применить</button>
+      <button id="selfclear">Снять выделение</button>
+    </div>
+    <div class="muted small" id="selnote"></div>
+  </div>
+</section>
+
+<section id="tab-frac" hidden>
+  <div class="panel">
+    <b>Названия фракций</b> (локально, сохраняются в браузере):
+    <span><input id="fn0" style="width:130px"> (0)</span>
+    <span><input id="fn1" style="width:130px"> (1)</span>
+    <span><input id="fn2" style="width:130px"> (2)</span>
+    <span><input id="fn3" style="width:130px"> (3)</span>
+  </div>
+  <div style="max-height:60vh;overflow:auto">
+    <table id="fractable"></table>
+  </div>
+</section>
+
+<section id="tab-hex" hidden>
+  <div class="row">
+    <button id="hprev">← назад</button>
+    <span id="hpage" class="muted"></span>
+    <button id="hnext">вперёд →</button>
+    <span class="muted">красным — изменённые байты</span>
+  </div>
+  <div id="hexpre"></div>
+</section>
+
+<section id="tab-log" hidden>
+  <p class="muted">Все правки с момента загрузки. Ctrl+Z откатывает последнее действие.</p>
+  <ul id="log"></ul>
+</section>
+
+<div id="toast"></div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const S = {
+  orig:null, work:null, fileName:'con.txt',
+  tableBase:112, recSize:116, fracOff:28, recCount:41,
+  mapOff:4872, mapW:134, mapH:46,
+  changed:new Map(), undo:[],
+  tool:'select', curCode:1, brushSize:1, sel:null,
+  fracNames:['Нейтральная','Ось','Союзники','Коминтерн'],
+  painting:false, group:null
+};
+try{
+  const n = JSON.parse(localStorage.getItem('wc3btl_fnames')||'null');
+  if(Array.isArray(n) && n.length===4) S.fracNames = n;
+}catch(e){}
+const FN = i => (S.fracNames[i]||String(i));
+function colorOf(b){
+  if(b===0xFF) return '#3a6ea5';
+  if(b===0) return '#4a4a4a';
+  return 'hsl('+((b*47)%360)+',60%,52%)';
+}
+function msg(t){ $('hoverinfo').textContent = t; }
+
+/* ---------- загрузка и автоопределение ---------- */
+$('fin').addEventListener('change', e=>{
+  const f = e.target.files[0]; if(!f) return;
+  const r = new FileReader();
+  r.onload = ()=>{
+    S.orig = new Uint8Array(r.result);
+    S.work = S.orig.slice();
+    S.fileName = f.name;
+    S.changed.clear(); S.undo = []; S.sel = null;
+    detectAll();
+    updUI(); drawMap(); buildFracTable(); renderHex(); renderLog();
+    $('finfo').textContent = f.name+' · '+S.orig.length+' байт · карта @'+S.mapOff+' ('+S.mapW+'×'+S.mapH+')';
+    toast('Файл загружен: '+f.name);
+  };
+  r.readAsArrayBuffer(f);
+});
+
+function detectAll(){
+  const d = S.work;
+  if(d.length > 24){
+    const w = d[16]|(d[17]<<8)|(d[18]<<16)|(d[19]<<24);
+    const h = d[20]|(d[21]<<8)|(d[22]<<16)|(d[23]<<24);
+    if(w>0 && w<512 && h>0 && h<512){ S.mapW=w; S.mapH=h; }
+  }
+  $('cw').value=S.mapW; $('ch').value=S.mapH;
+  autoDetectOffset();
+  $('coff').value = S.mapOff;
+}
+
+/* скоринг как в v14: валидны только вода FF и коды 1..45; нули НЕ считаются.
+   среди максимумов берётся наименьшее смещение */
+function valScore(b){ return (b===0xFF || (b>=1 && b<=45)) ? 1 : 0; }
+function autoDetectOffset(){
+  const d = S.work, need = S.mapW*S.mapH;
+  const P = new Float64Array(d.length+1);
+  for(let i=0;i<d.length;i++) P[i+1] = P[i] + valScore(d[i]);
+  let best=-1; const bests=[];
+  for(let off=0; off+need<=d.length; off++){
+    const sc = (P[off+need]-P[off])/need;
+    if(sc > best+1e-12){ best=sc; bests.length=0; bests.push(off); }
+    else if(sc >= best-1e-12){ bests.push(off); if(bests.length>500) bests.splice(0,bests.length-500); }
+  }
+  const candsBox = $('cands'); candsBox.innerHTML='';
+  if(best < 0.3){
+    S.mapOff = 4872;
+    msg('Карта не найдена уверенно — поставлено смещение по умолчанию 4872');
+    return;
+  }
+  // кандидаты: первые смещения серий с максимальным скорингом
+  const runs=[];
+  for(let i=0;i<bests.length;i++){
+    if(i===0 || bests[i] !== bests[i-1]+1) runs.push(bests[i]);
+    if(runs.length>=5) break;
+  }
+  S.mapOff = runs[0];
+  runs.forEach((off,k)=>{
+    const div=document.createElement('span');
+    div.style.cssText='display:inline-block;text-align:center;margin-right:8px;cursor:pointer';
+    const cv=document.createElement('canvas');
+    cv.width=S.mapW; cv.height=S.mapH; cv.style.cssText='width:134px;height:46px;image-rendering:pixelated;border:1px solid var(--line)';
+    const ctx=cv.getContext('2d');
+    for(let y=0;y<S.mapH;y++)for(let x=0;x<S.mapW;x++){
+      ctx.fillStyle = colorOf(d[off+y*S.mapW+x]);
+      ctx.fillRect(x,y,1,1);
+    }
+    div.appendChild(cv);
+    const cap=document.createElement('div'); cap.className='muted small';
+    cap.textContent = (k===0?'✔ ':'  ')+off;
+    div.appendChild(cap);
+    div.title='Выбрать это смещение';
+    div.onclick = ()=>{ S.mapOff=off; $('coff').value=off; drawMap(); buildFracTable(); msg('Смещение карты: '+off); };
+    candsBox.appendChild(div);
+  });
+}
+
+$('brecalc').onclick = ()=>{
+  if(!S.work){ msg('Сначала загрузите файл'); return; }
+  S.mapW=Math.max(1,+$('cw').value||134); S.mapH=Math.max(1,+$('ch').value||46);
+  autoDetectOffset(); $('coff').value=S.mapOff;
+  drawMap(); buildFracTable(); renderHex();
+  msg('Карта пересчитана: смещение '+S.mapOff+', '+S.mapW+'×'+S.mapH);
+};
+['coff','cw','ch'].forEach(id=>$(id).onchange=()=>{
+  S.mapOff=Math.max(0,+$('coff').value||0);
+  S.mapW=Math.max(1,+$('cw').value||134);
+  S.mapH=Math.max(1,+$('ch').value||46);
+  drawMap(); buildFracTable();
+});
+
+/* ---------- изменения, откат, журнал ---------- */
+function beginGroup(desc){ S.group = {idx:[], olds:[], desc}; }
+function endGroup(){
+  if(S.group && S.group.idx.length){ S.undo.push(S.group); if(S.undo.length>500) S.undo.shift(); }
+  S.group = null;
+  updUI(); renderLog(); renderHex();
+}
+function markByte(i){
+  if(S.work[i] === S.orig[i]) S.changed.delete(i);
+  else if(!S.changed.has(i)) S.changed.set(i, S.orig[i]);
+}
+function setByte(i, val){
+  val &= 0xFF;
+  if(S.work[i]===val) return false;
+  S.group.idx.push(i); S.group.olds.push(S.work[i]);
+  S.work[i]=val; markByte(i);
+  return true;
+}
+function undo(){
+  const g = S.undo.pop(); if(!g) return;
+  for(let k=g.idx.length-1;k>=0;k--){ S.work[g.idx[k]]=g.olds[k]; markByte(g.idx[k]); }
+  updUI(); drawMap(); buildFracTable(); renderHex(); renderLog();
+  msg('Отменено: '+g.desc);
+}
+document.addEventListener('keydown', e=>{
+  if((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='z' && !e.shiftKey){ e.preventDefault(); undo(); }
+});
+$('bundo').onclick = undo;
+$('breset').onclick = ()=>{
+  if(!S.orig) return;
+  if(!confirm('Вернуть файл к состоянию на момент загрузки? Все правки будут отменены.')) return;
+  S.work = S.orig.slice(); S.changed.clear(); S.undo=[]; S.sel=null;
+  updUI(); drawMap(); buildFracTable(); renderHex(); renderLog();
+  toast('Возвращён оригинал файла');
+};
+
+/* ---------- рисование карты ---------- */
+const cv = $('map'), cx = cv.getContext('2d');
+function cellAt(ev){
+  const r = cv.getBoundingClientRect();
+  const x = Math.floor((ev.clientX-r.left)/r.width*S.mapW);
+  const y = Math.floor((ev.clientY-r.top)/r.height*S.mapH);
+  if(x<0||y<0||x>=S.mapW||y>=S.mapH) return null;
+  return [x,y];
+}
+function byteAt(x,y){ return S.work[S.mapOff + y*S.mapW + x]; }
+function drawMap(){
+  const cs=6;
+  cv.width=S.mapW*cs; cv.height=S.mapH*cs;
+  if(!S.work){ cx.fillStyle='#0c0e12'; cx.fillRect(0,0,cv.width,cv.height); return; }
+  const sel=S.sel;
+  for(let y=0;y<S.mapH;y++)for(let x=0;x<S.mapW;x++){
+    const b=byteAt(x,y);
+    cx.fillStyle=colorOf(b);
+    cx.fillRect(x*cs,y*cs,cs,cs);
+  }
+  if(sel!==null){
+    cx.fillStyle='rgba(20,22,26,0.82)';
+    for(let y=0;y<S.mapH;y++)for(let x=0;x<S.mapW;x++)
+      if(byteAt(x,y)!==sel) cx.fillRect(x*cs,y*cs,cs,cs);
+  }
+}
+cv.addEventListener('contextmenu', e=>e.preventDefault());
+cv.addEventListener('mousedown', e=>{
+  if(!S.work) return;
+  const c=cellAt(e); if(!c) return;
+  const [x,y]=c, i=S.mapOff+y*S.mapW+x;
+  if(e.button===2 || S.tool==='pick'){ // пипетка
+    S.curCode=byteAt(x,y); $('curcode').value=S.curCode; updSwatch();
+    msg('Пипетка: код '+S.curCode);
+    return;
+  }
+  if(S.tool==='select'){
+    const b=byteAt(x,y);
+    S.sel=(b===S.sel)?null:b;
+    if(S.sel!==null && S.sel>=S.recCount){
+      S.sel=null;
+      msg('Код '+b+' вне таблицы стран (0–'+(S.recCount-1)+') — запись не найдена');
+      drawMap(); updSelPanel(); return;
+    }
+    drawMap(); updSelPanel();
+    if(S.sel!==null) msg('Выбрана страна: код '+S.sel);
+    return;
+  }
+  if(S.tool==='brush'){
+    S.painting=true; beginGroup('кисть (код '+S.curCode+')');
+    paintBrush(x,y);
+  }
+  if(S.tool==='fill'){
+    beginGroup('заливка (код '+S.curCode+')');
+    floodFill(x,y);
+    endGroup(); toastChange();
+  }
+});
+cv.addEventListener('mousemove', e=>{
+  if(!S.work) return;
+  const c=cellAt(e); if(!c) return;
+  if(S.painting && S.tool==='brush') paintBrush(c[0],c[1]);
+  const b=byteAt(c[0],c[1]);
+  msg('x='+c[0]+' y='+c[1]+' код='+(b===0xFF?'вода':b));
+});
+window.addEventListener('mouseup', ()=>{ if(S.painting){ S.painting=false; endGroup(); if(S.groupDone) toastChange(); S.groupDone=false; } });
+function paintBrush(x,y){
+  const r=S.brushSize-1;
+  for(let dy=-r;dy<=r;dy++)for(let dx=-r;dx<=r;dx++){
+    const nx=x+dx, ny=y+dy;
+    if(nx<0||ny<0||nx>=S.mapW||ny>=S.mapH) continue;
+    const i=S.mapOff+ny*S.mapW+nx;
+    if(setByte(i,S.curCode)){ S.groupDone=true; }
+  }
+  if(S.groupDone){ drawMap(); updUI(); }
+}
+function floodFill(x,y){
+  const target=byteAt(x,y);
+  if(target===S.curCode) return;
+  const st=[[x,y]], seen=new Uint8Array(S.mapW*S.mapH);
+  while(st.length){
+    const [cx0,cy0]=st.pop();
+    if(cx0<0||cy0<0||cx0>=S.mapW||cy0>=S.mapH) continue;
+    const k=cy0*S.mapW+cx0;
+    if(seen[k]) continue; seen[k]=1;
+    if(byteAt(cx0,cy0)!==target) continue;
+    setByte(S.mapOff+k, S.curCode);
+    st.push([cx0+1,cy0],[cx0-1,cy0],[cx0,cy0+1],[cx0,cy0-1]);
+  }
+}
+
+$('tool').onchange=e=>{ S.tool=e.target.value; msg('Инструмент: '+e.target.selectedOptions[0].textContent); };
+$('bsz').onchange=e=>{ S.brushSize=+e.target.value; };
+$('curcode').oninput=e=>{ S.curCode=Math.max(0,Math.min(255,+e.target.value||0)); updSwatch(); };
+function updSwatch(){ $('swatch').style.background=colorOf(S.curCode); }
+updSwatch();
+
+/* ---------- выбор страны и фракции ---------- */
+function fracOf(code){
+  if(code<0 || code>=S.recCount) return null;
+  return S.work[S.tableBase + code*S.recSize + S.fracOff];
+}
+function idOf(code){
+  if(code<0 || code>=S.recCount) return null;
+  return S.work[S.tableBase + code*S.recSize + 4];
+}
+function tilesOf(code){
+  let n=0;
+  for(let i=0;i<S.mapW*S.mapH;i++)
+    if(S.work[S.mapOff+i]===code) n++;
+  return n;
+}
+function fracOptions(sel){
+  let s='';
+  for(let v=0;v<=3;v++)
+    s+='<option value="'+v+'"'+(v===sel?' selected':'')+'>'+v+' — '+FN(v)+'</option>';
+  return s;
+}
+function updSelPanel(){
+  const p=$('selpanel');
+  if(S.sel===null || !S.work){ p.hidden=true; return; }
+  p.hidden=false;
+  const code=S.sel;
+  $('seltitle').textContent='Страна · код '+code;
+  $('selsub').textContent='(запись №'+code+')';
+  $('seltiles').textContent=tilesOf(code);
+  const f=fracOf(code);
+  $('selfrac').textContent=(f===null?'—':f+' — '+FN(f));
+  $('selfsel').innerHTML=fracOptions(f===null?0:f);
+  const id=idOf(code);
+  $('selnote').textContent = id!==null && id!==code
+    ? 'id в записи: '+id+' (не совпадает с кодом — это нормально, нумерации расходятся)'
+    : '';
+}
+$('selfapply').onclick=()=>{
+  if(S.sel===null) return;
+  const code=S.sel, val=+$('selfsel').value;
+  beginGroup('фракция страны код '+code+' → '+val+' ('+FN(val)+')');
+  setByte(S.tableBase+code*S.recSize+S.fracOff, val);
+  endGroup(); toastChange(); updSelPanel(); buildFracTable();
+};
+$('selfclear').onclick=()=>{ S.sel=null; drawMap(); updSelPanel(); };
+
+/* ---------- вкладка фракций ---------- */
+function buildFracTable(){
+  const t=$('fractable');
+  if(!S.work){ t.innerHTML='<tr><td class="muted">Загрузите файл</td></tr>'; return; }
+  let h='<tr><th>Код</th><th>id</th><th>Тайлов</th><th>Фракция</th><th>Сменить</th><th></th></tr>';
+  for(let code=0;code<S.recCount;code++){
+    const f=fracOf(code), id=idOf(code);
+    h+='<tr><td>'+code+'</td><td>'+(id===null?'—':id)+'</td><td>'+tilesOf(code)+'</td>'
+      +'<td>'+(f===null?'—':f+' — '+FN(f))+'</td>'
+      +'<td><select data-code="'+code+'">'+fracOptions(f===null?0:f)+'</select> <button class="primary" data-apply="'+code+'">ок</button></td>'
+      +'<td><button data-show="'+code+'">показать</button></td></tr>';
+  }
+  t.innerHTML=h;
+  t.querySelectorAll('button[data-apply]').forEach(b=>b.onclick=()=>{
+    const code=+b.dataset.apply;
+    const sel=t.querySelector('select[data-code="'+code+'"]');
+    const val=+sel.value;
+    beginGroup('фракция страны код '+code+' → '+val+' ('+FN(val)+')');
+    setByte(S.tableBase+code*S.recSize+S.fracOff, val);
+    endGroup(); toastChange(); buildFracTable();
+    if(S.sel===code) updSelPanel();
+  });
+  t.querySelectorAll('button[data-show]').forEach(b=>b.onclick=()=>{
+    S.sel=+b.dataset.show; switchTab('map'); drawMap(); updSelPanel();
+  });
+}
+['fn0','fn1','fn2','fn3'].forEach((id,i)=>{
+  $(id).value=S.fracNames[i];
+  $(id).oninput=()=>{
+    S.fracNames[i]=$(id).value||String(i);
+    try{ localStorage.setItem('wc3btl_fnames', JSON.stringify(S.fracNames)); }catch(e){}
+    buildFracTable(); updSelPanel();
+  };
+});
+
+/* ---------- hex-дамп ---------- */
+let hexPage=0;
+const HEXPS=256;
+function renderHex(){
+  if(!S.work){ $('hexpre').textContent='Загрузите файл'; return; }
+  const pages=Math.max(1,Math.ceil(S.work.length/HEXPS));
+  hexPage=Math.min(hexPage,pages-1);
+  $('hpage').textContent='страница '+(hexPage+1)+' из '+pages;
+  let h='';
+  for(let r=hexPage*HEXPS; r<Math.min((hexPage+1)*HEXPS,S.work.length); r+=16){
+    let line=r.toString(16).padStart(8,'0')+'  ', asc='';
+    for(let k=0;k<16;k++){
+      if(r+k>=S.work.length) break;
+      const b=S.work[r+k];
+      line+=(S.changed.has(r+k)?'<span class="hb">':'')+b.toString(16).padStart(2,'0')+(S.changed.has(r+k)?'</span>':'')+' ';
+      const ch=(b>=32&&b<127)?String.fromCharCode(b):'.';
+      asc+=ch;
+    }
+    h+=line+' '+asc+'\n';
+  }
+  $('hexpre').innerHTML=h;
+}
+$('hprev').onclick=()=>{ if(hexPage>0){hexPage--;renderHex();} };
+$('hnext').onclick=()=>{ if(S.work && (hexPage+1)*HEXPS<S.work.length){hexPage++;renderHex();} };
+
+/* ---------- журнал изменений ---------- */
+function renderLog(){
+  const ul=$('log'); ul.innerHTML='';
+  if(!S.undo.length){ ul.innerHTML='<li class="muted">пока нет изменений</li>'; return; }
+  S.undo.slice(-200).reverse().forEach(g=>{
+    const li=document.createElement('li');
+    li.textContent=g.desc+' — байт(ы): '+g.idx.slice(0,5).join(', ')+(g.idx.length>5?' …('+g.idx.length+' шт.)':'');
+    ul.appendChild(li);
+  });
+}
+
+/* ---------- скачивание ---------- */
+function saveFile(){
+  if(!S.work){ alert('Сначала загрузите файл'); return; }
+  if(S.changed.size===0){
+    if(!confirm('В копии нет изменений — скачать точную копию оригинала?')) return;
+  }
+  const blob=new Blob([S.work],{type:'application/octet-stream'});
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);
+  a.download=S.fileName;
+  document.body.appendChild(a); a.click(); a.remove();
+  toast('Файл скачан: '+S.fileName+' · правок: '+S.changed.size+' · размер: '+S.work.length+' байт');
+}
+function savePNG(){
+  if(!S.work){ alert('Сначала загрузите файл'); return; }
+  const c=document.createElement('canvas');
+  c.width=cv.width; c.height=cv.height;
+  c.getContext('2d').drawImage(cv,0,0);
+  c.toBlob(b=>{
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(b);
+    a.download='map_'+S.mapOff+'_'+S.mapW+'x'+S.mapH+'.png';
+    document.body.appendChild(a); a.click(); a.remove();
+  },'image/png');
+}
+$('bsave').onclick=saveFile;
+$('bpng').onclick=savePNG;
+
+/* ---------- уведомления ---------- */
+let toastTimer=null;
+function toast(html){
+  const t=$('toast');
+  t.innerHTML=html; t.style.display='block';
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>{t.style.display='none';},10000);
+}
+function toastChange(){
+  toast('Изменение внесено (правок: '+S.changed.size+') <button class="primary" onclick="saveFile()">⬇ файл</button><button onclick="savePNG()">⬇ PNG</button>');
+}
+window.saveFile=saveFile; window.savePNG=savePNG;
+
+/* ---------- вкладки и обновление ---------- */
+function switchTab(name){
+  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===name));
+  ['map','frac','hex','log'].forEach(t=>$('tab-'+t).hidden=(t!==name));
+  if(name==='hex') renderHex();
+  if(name==='log') renderLog();
+}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>switchTab(b.dataset.tab));
+
+function updUI(){
+  const has=!!S.work, n=S.changed.size;
+  $('bsave').disabled=!has; $('bpng').disabled=!has;
+  $('bundo').disabled=!has||!S.undo.length;
+  $('breset').disabled=!has;
+  $('cnt').textContent='правок: '+n;
+  if(has) $('finfo').textContent=S.fileName+' · '+S.orig.length+' байт · карта @'+S.mapOff+' ('+S.mapW+'×'+S.mapH+')';
+}
+drawMap(); updUI();
+$('hexpre').textContent='Загрузите файл';
+buildFracTable();
+renderLog();
+</script>
+</body>
+</html>
